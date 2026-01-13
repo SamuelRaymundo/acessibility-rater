@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Relatório de Acessibilidade</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        .impact-critical { background-color: #ffe6e6; border-left: 5px solid #dc3545; }
+        .impact-serious { background-color: #fff3cd; border-left: 5px solid #ffc107; }
+        .impact-minor { background-color: #f8f9fa; border-left: 5px solid #6c757d; }
+        .snippet-box { background: #2d2d2d; color: #fff; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 0.85em; }
+    </style>
+</head>
+<body class="bg-light">
+
+<div class="container py-5">
+    <div class="row mb-4">
+        <div class="col">
+            <h1 class="display-5">Relatório de Acessibilidade</h1>
+            <p class="lead text-muted">Auditoria automatizada (WCAG / PDF/UA)</p>
+        </div>
+        <div class="col-auto text-end" id="header-status"></div>
+    </div>
+
+    <div class="row mb-5">
+        <div class="col-md-4">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">URL / Arquivo</h6>
+                    <p class="card-text text-truncate" id="summary-url">...</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Data da Análise</h6>
+                    <p class="card-text" id="summary-date">...</p>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Total de Violações</h6>
+                    <h3 class="card-text" id="summary-count">0</h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <h3 class="mb-3">Detalhes das Violações</h3>
+    <div id="violations-container">
+        <p class="text-center text-muted">Carregando dados...</p>
+    </div>
+</div>
+
+<script>
+    const REPORT_DATA = null;
+
+    document.addEventListener("DOMContentLoaded", () => {
+        if (!REPORT_DATA) {
+            document.getElementById('violations-container').innerHTML =
+                '<div class="alert alert-warning">Nenhum dado encontrado. Execute a auditoria via API.</div>';
+            return;
+        }
+
+        renderHeader(REPORT_DATA.summary);
+        renderViolations(REPORT_DATA.details);
+    });
+
+    function renderHeader(summary) {
+        document.getElementById('summary-url').innerText = summary.url;
+        document.getElementById('summary-date').innerText = summary.timestamp;
+        document.getElementById('summary-count').innerText = summary.totalViolations;
+        document.getElementById('summary-url').title = summary.url;
+
+        const statusDiv = document.getElementById('header-status');
+        if (summary.status === 'PASS') {
+            statusDiv.innerHTML = '<span class="badge bg-success fs-4">APROVADO</span>';
+        } else {
+            statusDiv.innerHTML = '<span class="badge bg-danger fs-4">REPROVADO</span>';
+        }
+    }
+
+    function renderViolations(details) {
+        const container = document.getElementById('violations-container');
+        container.innerHTML = '';
+
+        if (details.length === 0) {
+            container.innerHTML = '<div class="alert alert-success">Parabéns! Nenhuma violação detectada.</div>';
+            return;
+        }
+
+        details.forEach(violation => {
+            const html = `
+                <div class="card mb-3 ${getImpactClass(violation.impact)}">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <h5 class="card-title">${violation.description}</h5>
+                            <span class="badge bg-dark">${violation.ruleId}</span>
+                        </div>
+                        <h6 class="card-subtitle mb-2 text-muted text-uppercase small mt-1">Impacto: ${violation.impact}</h6>
+                        <p class="card-text mt-3">
+                            <a href="${violation.helpUrl}" target="_blank" class="btn btn-sm btn-outline-primary">Como corrigir?</a>
+                        </p>
+                        ${renderSnippets(violation.htmlElements)}
+                    </div>
+                </div>
+            `;
+            container.innerHTML += html;
+        });
+    }
+
+    function renderSnippets(elements) {
+        if (!elements || elements.length === 0) return '';
+        let html = '<div class="mt-3"><small>Elementos Afetados:</small>';
+        elements.forEach(el => {
+            const safeText = el.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            html += `<div class="snippet-box mt-1">${safeText}</div>`;
+        });
+        html += '</div>';
+        return html;
+    }
+
+    function getImpactClass(impact) {
+        if (!impact) return '';
+        if (impact === 'critical') return 'impact-critical';
+        if (impact === 'serious' || impact === 'moderate') return 'impact-serious';
+        return 'impact-minor';
+    }
+</script>
+</body>
+</html>
