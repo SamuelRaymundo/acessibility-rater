@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acessibility-rater-deploy
+  labels:
+    app: acessibility-rater
+spec:
+  replicas: 1 # Quantas cópias queremos (Podemos aumentar se tiver muita demanda)
+  selector:
+    matchLabels:
+      app: acessibility-rater
+  template:
+    metadata:
+      labels:
+        app: acessibility-rater
+    spec:
+      containers:
+        - name: acessibility-rater
+          # ATENÇÃO: Em um cenário real, aqui entraria o endereço do seu registro
+          # Ex: images.suaempresa.com/acessibility-rater:latest
+          image: acessibility-rater:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          resources:
+            # Importante limitar memória pois o Chrome/Selenium consome bastante
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          # Health Check: O K8s usa isso para saber se a API travou
+          livenessProbe:
+            httpGet:
+              path: /actuator/health # O Spring Boot fornece isso se adicionarmos a lib actuator, ou podemos testar a raiz
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
