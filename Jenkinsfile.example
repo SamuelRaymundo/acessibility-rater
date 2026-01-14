@@ -15,15 +15,13 @@ pipeline {
                 script {
                     echo 'Enviando arquivo para auditoria...'
 
-                    // 1. Chama a API e salva o JSON de resposta
-                    // Substitua 'http://seu-servidor:8080' pelo IP real onde o Spring Boot está rodando
                     sh '''
                         curl -X POST -F "file=@dist/index.html" \
                         "http://localhost:8080/api/audit/upload?format=json" \
                         > audit-report.json
                     '''
 
-                    // 2. Lê o JSON para decidir se quebra o Build
+
                     def report = readJSON file: 'audit-report.json'
 
                     echo "Status da Auditoria: ${report.summary.status}"
@@ -41,7 +39,7 @@ pipeline {
     post {
         always {
             // Opcional: Arquivar o JSON no Jenkins para consulta futura
-            archiveArtifacts artifacts: 'audit-report.json', fingerprint: true
+            archiveArtifacts artifacts: 'audit-report.json', fingerprint: tr
+    }ue
         }
-    }
 }

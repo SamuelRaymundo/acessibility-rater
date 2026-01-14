@@ -14,7 +14,8 @@ public class ReportService {
 
     private final ObjectMapper objectMapper;
     private static final String TEMPLATE_PATH = "report-template.html";
-    private static final String PLACEHOLDER = "const REPORT_DATA = null;";
+
+    private static final String PLACEHOLDER = "{{REPORT_DATA}}";
 
     public ReportService(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
@@ -27,7 +28,7 @@ public class ReportService {
 
             String jsonResult = objectMapper.writeValueAsString(result);
 
-            return templateContent.replace(PLACEHOLDER, "const REPORT_DATA = " + jsonResult + ";");
+            return templateContent.replace(PLACEHOLDER, jsonResult);
 
         } catch (IOException e) {
             throw new RuntimeException("Erro ao gerar relatório visual", e);

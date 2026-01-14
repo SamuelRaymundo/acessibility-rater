@@ -75,7 +75,6 @@ public class PdfAuditEngine {
             ));
         }
 
-        // Verifica se a flag "DisplayDocTitle" está ativa
         PDViewerPreferences prefs = doc.getDocumentCatalog().getViewerPreferences();
         if (prefs == null || !prefs.displayDocTitle()) {
             violations.add(new Violation(

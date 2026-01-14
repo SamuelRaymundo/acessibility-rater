@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auditor de Acessibilidade</title>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #1a73e8;
+            --bg-color: #f8f9fa;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            font-family: 'Plus Jakarta Sans', 'Google Sans', sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 20px;
+            color: #202124;
+        }
+
+        .audit-card {
+            background: white;
+            padding: 3rem;
+            border-radius: 24px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.08);
+            width: 100%;
+            max-width: 550px;
+            border: 1px solid rgba(0,0,0,0.02);
+        }
+
+        h2 {
+            font-weight: 700;
+            color: #202124;
+            letter-spacing: -0.5px;
+        }
+
+        /* Estilo das Abas */
+        .nav-pills {
+            background: #f1f3f4;
+            border-radius: 12px;
+            padding: 5px;
+        }
+
+        .nav-pills .nav-link {
+            color: #5f6368;
+            font-weight: 600;
+            border-radius: 8px;
+            transition: all 0.3s ease;
+        }
+
+        .nav-pills .nav-link.active {
+            background-color: white;
+            color: var(--primary-color);
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+
+        /* Inputs e Botões */
+        .form-control {
+            border-radius: 10px;
+            padding: 12px 15px;
+            border: 1px solid #dadce0;
+            background-color: #f8f9fa;
+        }
+        .form-control:focus {
+            background-color: white;
+            box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.15);
+            border-color: var(--primary-color);
+        }
+
+        .form-label {
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #5f6368;
+            margin-left: 4px;
+        }
+
+        .btn-audit {
+            width: 100%;
+            font-weight: 700;
+            padding: 14px;
+            border-radius: 12px;
+            margin-top: 10px;
+            transition: transform 0.2s;
+        }
+
+        .btn-primary { background-color: var(--primary-color); border: none; }
+        .btn-success { background-color: #1e8e3e; border: none; }
+
+        .btn-audit:hover { transform: translateY(-2px); box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        .btn-audit:active { transform: translateY(0); }
+
+        .loading { display: none; text-align: center; margin-top: 25px; }
+        .spinner-border { width: 3rem; height: 3rem; border-width: 4px; }
+    </style>
+</head>
+<body>
+
+<div class="audit-card">
+    <h2 class="text-center mb-4">Auditor de Acessibilidade</h2>
+    <p class="text-center text-muted mb-4" style="font-size: 0.95rem;">Valide conformidade WCAG 2.1 e PDF/UA instantaneamente.</p>
+
+    <ul class="nav nav-pills nav-fill mb-4" id="pills-tab" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="pills-url-tab" data-bs-toggle="pill" data-bs-target="#pills-url" type="button">Site / URL</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="pills-file-tab" data-bs-toggle="pill" data-bs-target="#pills-file" type="button">Upload Arquivo</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="pills-tabContent">
+
+        <div class="tab-pane fade show active" id="pills-url" role="tabpanel">
+            <form id="urlForm">
+                <div class="mb-3">
+                    <label class="form-label">Cole o Link do Site</label>
+                    <input type="url" class="form-control" id="urlInput" placeholder="https://www.google.com" required>
+                </div>
+                <button type="submit" class="btn btn-primary btn-audit">Iniciar Auditoria Web</button>
+            </form>
+        </div>
+
+        <div class="tab-pane fade" id="pills-file" role="tabpanel">
+            <form id="fileForm">
+                <div class="mb-3">
+                    <label class="form-label">Selecione o Arquivo (PDF ou HTML)</label>
+                    <input type="file" class="form-control" id="fileInput" accept=".pdf,.html" required>
+                </div>
+                <button type="submit" class="btn btn-success btn-audit">Iniciar Auditoria de Arquivo</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="loading" id="loadingSpinner">
+        <div class="spinner-border text-primary" role="status"></div>
+        <p class="mt-3 fw-bold text-muted">O robô está analisando...<br><small style="font-weight: normal">Isso pode levar alguns segundos.</small></p>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+    document.getElementById('urlForm').addEventListener('submit', async (e) => handleAudit(e, '/api/audit/url?format=html', 'json'));
+    document.getElementById('fileForm').addEventListener('submit', async (e) => handleAudit(e, '/api/audit/upload?format=html', 'multipart'));
+
+    async function handleAudit(e, endpoint, type) {
+        e.preventDefault();
+        const spinner = document.getElementById('loadingSpinner');
+
+        spinner.style.display = 'block';
+        document.querySelectorAll('button').forEach(b => b.disabled = true);
+
+        try {
+            let options = { method: 'POST' };
+
+            if (type === 'json') {
+                const url = document.getElementById('urlInput').value;
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify({ url: url });
+            } else {
+                const file = document.getElementById('fileInput').files[0];
+                const formData = new FormData();
+                formData.append('file', file);
+                options.body = formData;
+            }
+
+            const response = await fetch(endpoint, options);
+
+            if (!response.ok) {
+                const errText = await response.text();
+                throw new Error(errText || "Erro na auditoria");
+            }
+
+            const htmlRelatorio = await response.text();
+            document.open();
+            document.write(htmlRelatorio);
+            document.close();
+
+        } catch (error) {
+            alert('Erro: ' + error.message);
+            spinner.style.display = 'none';
+            document.querySelectorAll('button').forEach(b => b.disabled = false);
+        }
+    }
+</script>
+</body>
+</html>

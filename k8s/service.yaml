@@ -4,9 +4,9 @@ metadata:
   name: acessibility-rater-svc
 spec:
   selector:
-    app: acessibility-rater # Aponta para o Deployment acima
+    app: acessibility-rater
   ports:
     - protocol: TCP
-      port: 80 # Porta que os outros serviços vão chamar internamente
-      targetPort: 8080 # Porta onde nosso Java está rodando
-  type: ClusterIP # Acessível apenas de dentro do Cluster (Segurança)
+      port: 80
+      targetPort: 8080
+  type: ClusterIP
