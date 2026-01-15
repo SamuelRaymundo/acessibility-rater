@@ -4,9 +4,7 @@ pipeline {
     stages {
         stage('Build Site') {
             steps {
-                // Exemplo: Gera o site estático ou PDF
                 sh 'npm run build'
-                // Suponha que gerou "dist/index.html"
             }
         }
 
@@ -15,19 +13,18 @@ pipeline {
                 script {
                     echo 'Enviando arquivo para auditoria...'
 
+                    // Nota: Se rodar dentro do K8s, use o nome do service DNS. Se rodar fora, localhost com port-forward.
                     sh '''
                         curl -X POST -F "file=@dist/index.html" \
                         "http://localhost:8080/api/audit/upload?format=json" \
                         > audit-report.json
                     '''
 
-
                     def report = readJSON file: 'audit-report.json'
 
                     echo "Status da Auditoria: ${report.summary.status}"
                     echo "Violações encontradas: ${report.summary.totalViolations}"
 
-                    // 3. Quality Gate: Se Status for FAIL, o Jenkins fica Vermelho
                     if (report.summary.status == 'FAIL') {
                         error("Auditoria de Acessibilidade falhou! Verifique o relatório.")
                     }
@@ -38,8 +35,7 @@ pipeline {
 
     post {
         always {
-            // Opcional: Arquivar o JSON no Jenkins para consulta futura
-            archiveArtifacts artifacts: 'audit-report.json', fingerprint: tr
-    }ue
+            archiveArtifacts artifacts: 'audit-report.json', fingerprint: true
         }
+    }
 }

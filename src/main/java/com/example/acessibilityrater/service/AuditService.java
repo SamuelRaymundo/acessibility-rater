@@ -1,31 +1,29 @@
 package com.example.acessibilityrater.service;
 
+import com.deque.html.axecore.results.Results;
+import com.deque.html.axecore.selenium.AxeBuilder;
 import com.example.acessibilityrater.dto.AuditResult;
 import com.example.acessibilityrater.dto.AuditSummary;
 import com.example.acessibilityrater.dto.Violation;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.openqa.selenium.JavascriptExecutor;
+import com.example.acessibilityrater.engine.PdfAuditEngine; // IMPORTANTE
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.springframework.stereotype.Service;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
 @Service
 public class AuditService {
 
-    private static final String AXE_URL = "https://cdnjs.cloudflare.com/ajax/libs/axe-core/4.7.0/axe.min.js";
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final PdfAuditEngine pdfAuditEngine;
+    public AuditService(PdfAuditEngine pdfAuditEngine) {
+        this.pdfAuditEngine = pdfAuditEngine;
+    }
 
     public AuditResult auditUrl(String url) {
         WebDriver driver = setupDriver();
@@ -41,6 +39,12 @@ public class AuditService {
     }
 
     public AuditResult auditFile(File file) {
+        String fileName = file.getName().toLowerCase();
+
+        if (fileName.endsWith(".pdf")) {
+            return pdfAuditEngine.runAudit(file.getAbsolutePath());
+        }
+
         WebDriver driver = setupDriver();
         try {
             String fileUrl = file.toURI().toURL().toString();
@@ -55,60 +59,38 @@ public class AuditService {
     }
 
     private WebDriver setupDriver() {
+        System.setProperty("webdriver.chrome.driver", "/usr/bin/chromedriver");
         ChromeOptions options = new ChromeOptions();
-        options.addArguments("--headless", "--no-sandbox", "--disable-dev-shm-usage", "--remote-allow-origins=*", "--window-size=1920,1080");
+        options.setBinary("/usr/bin/chromium");
+        options.addArguments("--headless=new");
+        options.addArguments("--no-sandbox");
+        options.addArguments("--disable-dev-shm-usage");
+        options.addArguments("--disable-gpu");
+        options.addArguments("--remote-allow-origins=*");
+        options.addArguments("--window-size=1920,1080");
+        options.addArguments("--allow-file-access-from-files");
         return new ChromeDriver(options);
     }
 
-    private AuditResult runAxeAudit(WebDriver driver, String targetName) throws Exception {
-        JavascriptExecutor js = (JavascriptExecutor) driver;
-
-        String axeScript = fetchAxeScript();
-        js.executeScript(axeScript);
-
-
-        String resultJson = (String) js.executeAsyncScript(
-                "var callback = arguments[arguments.length - 1];" +
-                        "axe.run().then(results => callback(JSON.stringify(results)));"
-        );
-
-        JsonNode rootNode = objectMapper.readTree(resultJson);
-        JsonNode violationsNode = rootNode.path("violations");
-
-        List<Violation> violations = new ArrayList<>();
-        if (violationsNode.isArray()) {
-            for (JsonNode node : violationsNode) {
-
-                String id = node.path("id").asText();
-                String description = node.path("description").asText();
-                String impact = node.path("impact").asText();
-                String helpUrl = node.path("helpUrl").asText();
-
-                List<String> elements = new ArrayList<>();
-                node.path("nodes").forEach(n -> elements.add(n.path("html").asText()));
-
-                violations.add(new Violation(id, description, impact, helpUrl, elements));
-            }
-        }
-
+    private AuditResult runAxeAudit(WebDriver driver, String targetName) {
+        AxeBuilder builder = new AxeBuilder();
+        Results results = builder.analyze(driver);
+        List<Violation> violations = mapAxeViolations(results);
 
         String timestamp = LocalDateTime.now().toString();
         String status = violations.isEmpty() ? "PASS" : "FAIL";
-
-        AuditSummary summary = new AuditSummary(targetName, timestamp, violations.size(), status);
-
-        return new AuditResult(summary, violations);
+        return new AuditResult(new AuditSummary(targetName, timestamp, violations.size(), status), violations);
     }
 
-    private String fetchAxeScript() {
-        try {
-            URL url = new URL(AXE_URL);
-            HttpURLConnection con = (HttpURLConnection) url.openConnection();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(con.getInputStream()))) {
-                return reader.lines().collect(Collectors.joining("\n"));
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("Falha ao baixar script do Axe", e);
-        }
+    private List<Violation> mapAxeViolations(Results results) {
+        if (results.getViolations() == null) return Collections.emptyList();
+        return results.getViolations().stream()
+                .map(rule -> new Violation(
+                        rule.getId(),
+                        rule.getDescription(),
+                        rule.getImpact(),
+                        rule.getHelpUrl(),
+                        rule.getNodes().stream().map(n -> n.getHtml()).collect(Collectors.toList())
+                )).collect(Collectors.toList());
     }
 }

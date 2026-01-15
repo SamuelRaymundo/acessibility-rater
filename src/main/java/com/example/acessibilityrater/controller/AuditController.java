@@ -15,9 +15,8 @@ import java.nio.file.Files;
 
 @RestController
 @RequestMapping("/api/audit")
-@CrossOrigin(origins = "*") // Permite que o navegador acesse a API sem bloquear
+@CrossOrigin(origins = "*")
 public class AuditController {
-
 
     private final AuditService auditService;
     private final ReportService reportService;
@@ -31,14 +30,12 @@ public class AuditController {
     public ResponseEntity<?> auditUrl(@RequestBody UrlRequest request,
                                       @RequestParam(value = "format", defaultValue = "json") String format) {
         try {
-
             AuditResult result = auditService.auditUrl(request.url());
-
             if ("html".equalsIgnoreCase(format)) {
-                String htmlReport = reportService.generateHtmlReport(result);
-                return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(htmlReport);
+                return ResponseEntity.ok()
+                        .contentType(MediaType.TEXT_HTML)
+                        .body(reportService.generateHtmlReport(result));
             }
-
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body("Erro: " + e.getMessage());
@@ -50,16 +47,22 @@ public class AuditController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "format", defaultValue = "json") String format) {
         try {
-            File tempFile = Files.createTempFile("audit-", file.getOriginalFilename()).toFile();
+            String originalName = file.getOriginalFilename();
+            String suffix = ".tmp";
+            if (originalName != null && originalName.contains(".")) {
+                suffix = originalName.substring(originalName.lastIndexOf("."));
+            }
+
+            File tempFile = Files.createTempFile("audit-", suffix).toFile();
             file.transferTo(tempFile);
 
             AuditResult result = auditService.auditFile(tempFile);
 
             if ("html".equalsIgnoreCase(format)) {
-                String htmlReport = reportService.generateHtmlReport(result);
-                return ResponseEntity.ok().contentType(MediaType.TEXT_HTML).body(htmlReport);
+                return ResponseEntity.ok()
+                        .contentType(MediaType.TEXT_HTML)
+                        .body(reportService.generateHtmlReport(result));
             }
-
             return ResponseEntity.ok(result);
 
         } catch (IOException e) {
