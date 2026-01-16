@@ -128,8 +128,13 @@
         <div class="tab-pane fade" id="pills-file" role="tabpanel">
             <form id="fileForm">
                 <div class="mb-3">
-                    <label class="form-label">Selecione o Arquivo (PDF ou HTML)</label>
-                    <input type="file" class="form-control" id="fileInput" accept=".pdf,.html" required>
+                    <label class="form-label">Selecione o Arquivo (PDF, EPUB, ZIP ou HTML)</label>
+
+                    <input type="file"
+                           class="form-control"
+                           id="fileInput"
+                           accept=".pdf, .html, .htm, .epub, .zip, application/pdf, application/zip, application/epub+zip"
+                           required>
                 </div>
                 <button type="submit" class="btn btn-success btn-audit">Iniciar Auditoria de Arquivo</button>
             </form>

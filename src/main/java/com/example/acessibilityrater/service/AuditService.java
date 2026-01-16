@@ -5,22 +5,35 @@ import com.deque.html.axecore.selenium.AxeBuilder;
 import com.example.acessibilityrater.dto.AuditResult;
 import com.example.acessibilityrater.dto.AuditSummary;
 import com.example.acessibilityrater.dto.Violation;
-import com.example.acessibilityrater.engine.PdfAuditEngine; // IMPORTANTE
+import com.example.acessibilityrater.engine.PdfAuditEngine;
+import org.openqa.selenium.PageLoadStrategy;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-import java.io.File;
+import java.io.*;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 @Service
 public class AuditService {
 
+    private static final Logger logger = LoggerFactory.getLogger(AuditService.class);
     private final PdfAuditEngine pdfAuditEngine;
+
+    private static final int DRIVER_BATCH_SIZE = 25;
+
     public AuditService(PdfAuditEngine pdfAuditEngine) {
         this.pdfAuditEngine = pdfAuditEngine;
     }
@@ -34,7 +47,7 @@ public class AuditService {
         } catch (Exception e) {
             throw new RuntimeException("Erro ao auditar URL: " + e.getMessage(), e);
         } finally {
-            if (driver != null) driver.quit();
+            quitDriver(driver);
         }
     }
 
@@ -45,6 +58,10 @@ public class AuditService {
             return pdfAuditEngine.runAudit(file.getAbsolutePath());
         }
 
+        if (fileName.endsWith(".epub") || fileName.endsWith(".zip")) {
+            return auditEpub(file);
+        }
+
         WebDriver driver = setupDriver();
         try {
             String fileUrl = file.toURI().toURL().toString();
@@ -52,24 +69,148 @@ public class AuditService {
             Thread.sleep(1000);
             return runAxeAudit(driver, file.getName());
         } catch (Exception e) {
-            throw new RuntimeException("Erro ao auditar arquivo: " + e.getMessage(), e);
+            throw new RuntimeException("Erro ao auditar arquivo HTML: " + e.getMessage(), e);
         } finally {
-            if (driver != null) driver.quit();
+            quitDriver(driver);
+        }
+    }
+
+    private AuditResult auditEpub(File epubFile) {
+        WebDriver driver = null;
+        Path tempDir = null;
+        try {
+            tempDir = Files.createTempDirectory("epub_extract_");
+            unzip(epubFile, tempDir);
+            List<File> chapterFiles = findHtmlFiles(tempDir);
+
+            Collections.sort(chapterFiles);
+
+            List<Violation> allViolations = new ArrayList<>();
+            logger.info("Iniciando auditoria EPUB. Total de capítulos: {}", chapterFiles.size());
+
+            driver = setupDriver();
+
+            for (int i = 0; i < chapterFiles.size(); i++) {
+                File chapter = chapterFiles.get(i);
+
+                if (i > 0 && i % DRIVER_BATCH_SIZE == 0) {
+                    logger.info("Reiniciando navegador para liberar memória (Batch {}/{})", i, chapterFiles.size());
+                    quitDriver(driver);
+                    driver = setupDriver();
+                }
+
+                logger.info("Processando capítulo {}/{}: {}", (i + 1), chapterFiles.size(), chapter.getName());
+
+                try {
+                    String chapterUrl = chapter.toURI().toURL().toString();
+                    driver.get(chapterUrl);
+
+                    AxeBuilder builder = new AxeBuilder();
+
+                    builder.setTimeout(60000);
+
+                    Results results = builder.analyze(driver);
+
+                    List<Violation> chapterViolations = mapAxeViolations(results);
+                    for (Violation v : chapterViolations) {
+                        v = new Violation(
+                                v.ruleId(),
+                                "[" + chapter.getName() + "] " + v.description(),
+                                v.impact(),
+                                v.helpUrl(),
+                                v.htmlElements()
+                        );
+                        allViolations.add(v);
+                    }
+                } catch (Exception e) {
+                    logger.error("Falha ao auditar capítulo {}: {}", chapter.getName(), e.getMessage());
+
+                    quitDriver(driver);
+                    driver = setupDriver();
+                }
+            }
+
+            String timestamp = LocalDateTime.now().toString();
+            String status = allViolations.isEmpty() ? "PASS" : "FAIL";
+
+            return new AuditResult(
+                    new AuditSummary(epubFile.getName(), timestamp, allViolations.size(), status),
+                    allViolations
+            );
+
+        } catch (Exception e) {
+            throw new RuntimeException("Erro fatal no EPUB: " + e.getMessage(), e);
+        } finally {
+            quitDriver(driver);
         }
     }
 
     private WebDriver setupDriver() {
         System.setProperty("webdriver.chrome.driver", "/usr/bin/chromedriver");
         ChromeOptions options = new ChromeOptions();
+
         options.setBinary("/usr/bin/chromium");
+        options.setPageLoadStrategy(PageLoadStrategy.EAGER);
+
         options.addArguments("--headless=new");
         options.addArguments("--no-sandbox");
         options.addArguments("--disable-dev-shm-usage");
         options.addArguments("--disable-gpu");
+        options.addArguments("--disable-software-rasterizer");
+        options.addArguments("--disable-extensions");
         options.addArguments("--remote-allow-origins=*");
         options.addArguments("--window-size=1920,1080");
         options.addArguments("--allow-file-access-from-files");
-        return new ChromeDriver(options);
+
+        ChromeDriver driver = new ChromeDriver(options);
+
+
+        driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(60));
+        driver.manage().timeouts().scriptTimeout(Duration.ofSeconds(60));
+
+        return driver;
+    }
+
+    private void quitDriver(WebDriver driver) {
+        if (driver != null) {
+            try {
+                driver.quit();
+            } catch (Exception e) {}
+        }
+    }
+
+    private void unzip(File zipFile, Path destDir) throws IOException {
+        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile))) {
+            ZipEntry zipEntry = zis.getNextEntry();
+            while (zipEntry != null) {
+                Path newPath = destDir.resolve(zipEntry.getName()).normalize();
+                if (!newPath.startsWith(destDir)) throw new IOException("Zip entry violation");
+                if (zipEntry.isDirectory()) {
+                    Files.createDirectories(newPath);
+                } else {
+                    if (newPath.getParent() != null) Files.createDirectories(newPath.getParent());
+                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(newPath.toFile()))) {
+                        zis.transferTo(bos);
+                    }
+                }
+                zipEntry = zis.getNextEntry();
+            }
+        }
+    }
+
+    private List<File> findHtmlFiles(Path startDir) throws IOException {
+        List<File> htmlFiles = new ArrayList<>();
+        Files.walkFileTree(startDir, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                String name = file.toString().toLowerCase();
+                if (name.endsWith(".html") || name.endsWith(".xhtml") || name.endsWith(".htm")) {
+                    htmlFiles.add(file.toFile());
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return htmlFiles;
     }
 
     private AuditResult runAxeAudit(WebDriver driver, String targetName) {
