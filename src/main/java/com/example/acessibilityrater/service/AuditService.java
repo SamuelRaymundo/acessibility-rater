@@ -5,9 +5,10 @@ import com.deque.html.axecore.selenium.AxeBuilder;
 import com.example.acessibilityrater.dto.AuditResult;
 import com.example.acessibilityrater.dto.AuditSummary;
 import com.example.acessibilityrater.dto.Violation;
+import com.example.acessibilityrater.engine.MathMLValidator;
 import com.example.acessibilityrater.engine.PdfAuditEngine;
-import org.openqa.selenium.PageLoadStrategy;
-import org.openqa.selenium.WebDriver;
+import com.example.acessibilityrater.engine.SreCliValidator; 
+import org.openqa.selenium.*;
 import org.openqa.selenium.chrome.ChromeDriver;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.slf4j.Logger;
@@ -31,12 +32,19 @@ public class AuditService {
 
     private static final Logger logger = LoggerFactory.getLogger(AuditService.class);
     private final PdfAuditEngine pdfAuditEngine;
+    private final MathMLValidator mathMLValidator;
+    private final SreCliValidator sreCliValidator;
 
     private static final int DRIVER_BATCH_SIZE = 25;
 
-    public AuditService(PdfAuditEngine pdfAuditEngine) {
+    public AuditService(PdfAuditEngine pdfAuditEngine,
+                        MathMLValidator mathMLValidator,
+                        SreCliValidator sreCliValidator) {
         this.pdfAuditEngine = pdfAuditEngine;
+        this.mathMLValidator = mathMLValidator;
+        this.sreCliValidator = sreCliValidator;
     }
+
 
     public AuditResult auditUrl(String url) {
         WebDriver driver = setupDriver();
@@ -75,6 +83,7 @@ public class AuditService {
         }
     }
 
+
     private AuditResult auditEpub(File epubFile) {
         WebDriver driver = null;
         Path tempDir = null;
@@ -82,7 +91,6 @@ public class AuditService {
             tempDir = Files.createTempDirectory("epub_extract_");
             unzip(epubFile, tempDir);
             List<File> chapterFiles = findHtmlFiles(tempDir);
-
             Collections.sort(chapterFiles);
 
             List<Violation> allViolations = new ArrayList<>();
@@ -94,7 +102,7 @@ public class AuditService {
                 File chapter = chapterFiles.get(i);
 
                 if (i > 0 && i % DRIVER_BATCH_SIZE == 0) {
-                    logger.info("Reiniciando navegador para liberar memória (Batch {}/{})", i, chapterFiles.size());
+                    logger.info("Reiniciando navegador (Batch {}/{})", i, chapterFiles.size());
                     quitDriver(driver);
                     driver = setupDriver();
                 }
@@ -106,32 +114,26 @@ public class AuditService {
                     driver.get(chapterUrl);
 
                     AxeBuilder builder = new AxeBuilder();
-
                     builder.setTimeout(60000);
-
                     Results results = builder.analyze(driver);
 
                     List<Violation> chapterViolations = mapAxeViolations(results);
                     for (Violation v : chapterViolations) {
-                        v = new Violation(
-                                v.ruleId(),
-                                "[" + chapter.getName() + "] " + v.description(),
-                                v.impact(),
-                                v.helpUrl(),
-                                v.htmlElements()
-                        );
-                        allViolations.add(v);
+                        allViolations.add(new Violation(v.ruleId(), "[" + chapter.getName() + "] " + v.description(), v.impact(), v.helpUrl(), v.htmlElements()));
                     }
-                } catch (Exception e) {
-                    logger.error("Falha ao auditar capítulo {}: {}", chapter.getName(), e.getMessage());
 
+                    List<Violation> mathErrors = auditMathML(driver, chapter.getName());
+                    allViolations.addAll(mathErrors);
+
+                } catch (Exception e) {
+                    logger.error("Falha no capítulo {}: {}", chapter.getName(), e.getMessage());
                     quitDriver(driver);
                     driver = setupDriver();
                 }
             }
 
             String timestamp = LocalDateTime.now().toString();
-            String status = allViolations.isEmpty() ? "PASS" : "FAIL";
+            String status = calculateStatus(allViolations);
 
             return new AuditResult(
                     new AuditSummary(epubFile.getName(), timestamp, allViolations.size(), status),
@@ -145,10 +147,88 @@ public class AuditService {
         }
     }
 
+    private AuditResult runAxeAudit(WebDriver driver, String targetName) {
+        AxeBuilder builder = new AxeBuilder();
+        Results results = builder.analyze(driver);
+        List<Violation> violations = new ArrayList<>(mapAxeViolations(results));
+
+        List<Violation> mathViolations = auditMathML(driver, targetName);
+        violations.addAll(mathViolations);
+
+        String timestamp = LocalDateTime.now().toString();
+        String status = calculateStatus(violations);
+
+        return new AuditResult(new AuditSummary(targetName, timestamp, violations.size(), status), violations);
+    }
+
+    private String calculateStatus(List<Violation> violations) {
+        if (violations.isEmpty()) return "PASS";
+
+        boolean hasRealIssues = violations.stream()
+                .anyMatch(v -> {
+                    String impact = v.impact() != null ? v.impact().toLowerCase() : "";
+                    return !impact.equals("minor") && !impact.equals("info");
+                });
+
+        return hasRealIssues ? "FAIL" : "PASS";
+    }
+
+    private List<Violation> auditMathML(WebDriver driver, String docName) {
+        List<Violation> mathViolations = new ArrayList<>();
+
+        List<WebElement> mathElements = driver.findElements(By.tagName("math"));
+        if (mathElements.isEmpty()) return mathViolations;
+
+        logger.info("Encontradas {} fórmulas em: {}", mathElements.size(), docName);
+
+        int count = 1;
+        for (WebElement mathEl : mathElements) {
+            try {
+                String outerHTML = mathEl.getAttribute("outerHTML");
+                if (!mathMLValidator.isValidSyntax(outerHTML)) {
+                    mathViolations.add(new Violation(
+                            "mathml-syntax",
+                            "[" + docName + "] Erro Sintaxe #" + count,
+                            "critical",
+                            // LINK CORRIGIDO PARA W3C
+                            "https://www.w3.org/TR/MathML3/",
+                            List.of(outerHTML)
+                    ));
+                }
+                else {
+                    String speech = sreCliValidator.getSpeech(outerHTML);
+
+                    if (speech == null || speech.startsWith("ERR:") || speech.contains("Error")) {
+                        mathViolations.add(new Violation(
+                                "mathml-semantic-error",
+                                "[" + docName + "] Erro SRE #" + count + ": " + speech,
+                                "serious",
+                                "https://www.w3.org/TR/MathML3/",
+                                List.of(outerHTML)
+                        ));
+                    } else {
+                        mathViolations.add(new Violation(
+                                "mathml-readable",
+                                "✅ Leitura #" + count + ": " + speech,
+                                "minor",
+                                "https://www.w3.org/TR/MathML3/",
+                                List.of(outerHTML)
+                        ));
+                        logger.info("Fórmula #{} validada: '{}'", count, speech);
+                    }
+                }
+            } catch (Exception e) {
+                logger.warn("Erro ao processar fórmula #{}", count, e);
+            }
+            count++;
+        }
+        return mathViolations;
+    }
+
+
     private WebDriver setupDriver() {
         System.setProperty("webdriver.chrome.driver", "/usr/bin/chromedriver");
         ChromeOptions options = new ChromeOptions();
-
         options.setBinary("/usr/bin/chromium");
         options.setPageLoadStrategy(PageLoadStrategy.EAGER);
 
@@ -163,19 +243,13 @@ public class AuditService {
         options.addArguments("--allow-file-access-from-files");
 
         ChromeDriver driver = new ChromeDriver(options);
-
-
         driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(60));
-        driver.manage().timeouts().scriptTimeout(Duration.ofSeconds(60));
-
         return driver;
     }
 
     private void quitDriver(WebDriver driver) {
         if (driver != null) {
-            try {
-                driver.quit();
-            } catch (Exception e) {}
+            try { driver.quit(); } catch (Exception e) {}
         }
     }
 
@@ -211,16 +285,6 @@ public class AuditService {
             }
         });
         return htmlFiles;
-    }
-
-    private AuditResult runAxeAudit(WebDriver driver, String targetName) {
-        AxeBuilder builder = new AxeBuilder();
-        Results results = builder.analyze(driver);
-        List<Violation> violations = mapAxeViolations(results);
-
-        String timestamp = LocalDateTime.now().toString();
-        String status = violations.isEmpty() ? "PASS" : "FAIL";
-        return new AuditResult(new AuditSummary(targetName, timestamp, violations.size(), status), violations);
     }
 
     private List<Violation> mapAxeViolations(Results results) {

@@ -1,13 +1,17 @@
 # 1. Base Image: Alpine Linux
-FROM eclipse-temurin:21-jdk-alpine
+FROM docker.io/library/eclipse-temurin:21-jdk-alpine
 
-# 2. Instalar Chromium e Driver
+# 1. Instala Chromium, Drivers E Node.js + NPM
 RUN apk add --no-cache \
     chromium \
     chromium-chromedriver \
-    ttf-freefont
-
+    ttf-freefont \
+    nodejs \
+    npm
 # 3. Variáveis de Ambiente
+
+RUN npm install -g speech-rule-engine
+
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER_PATH=/usr/bin/chromedriver
 

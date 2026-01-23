@@ -21,7 +21,7 @@ spec:
           - 1.1.1.1
       containers:
         - name: acessibility-rater
-          image: acessibility-rater:v21
+          image: acessibility-rater:v35
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

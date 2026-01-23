@@ -161,6 +161,24 @@
         }
 
         details.forEach(violation => {
+            // 1. Lógica do Link: Só mostra o botão se for uma URL real (começa com http)
+            const helpLinkHtml = (violation.helpUrl && violation.helpUrl.startsWith('http'))
+                ? `<a href="${violation.helpUrl}" target="_blank" class="btn-fix ms-1 text-primary">Ver documentação oficial →</a>`
+                : '';
+
+            // 2. Lógica da Visualização MathML
+            let mathPreviewHtml = '';
+            // Se a regra for de MathML, pegamos o primeiro elemento e colocamos SEM escapar o HTML
+            if (violation.ruleId.startsWith('mathml-') && violation.htmlElements.length > 0) {
+                mathPreviewHtml = `
+                    <div class="mt-3">
+                        <small class="text-uppercase fw-bold text-muted" style="font-size: 0.75rem;">Visualização Renderizada:</small>
+                        <div class="math-visual-preview">
+                            ${violation.htmlElements[0]}
+                        </div>
+                    </div>`;
+            }
+
             const html = `
                 <div class="violation-card ${getImpactClass(violation.impact)}">
                     <div class="violation-header">
@@ -171,10 +189,14 @@
                         <div class="badge-impact">${violation.impact || 'minor'}</div>
                     </div>
                     <div class="violation-body">
-                        <p class="card-text mt-3 text-muted">
-                            Esta regra garante que o conteúdo seja acessível.
-                            <a href="${violation.helpUrl}" target="_blank" class="btn-fix ms-1 text-primary">Ver documentação oficial →</a>
-                        </p>
+
+                            <p class="card-text mt-3 text-muted">
+                                Esta regra garante que o conteúdo seja acessível.
+                                ${helpLinkHtml}
+                            </p>
+
+                        ${mathPreviewHtml}
+
                         ${renderSnippets(violation.htmlElements)}
                     </div>
                 </div>
